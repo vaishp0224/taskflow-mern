@@ -1,0 +1,34 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createApp } from '../src/app.js';
+import { memoryModel } from '../support/memoryModel.js';
+
+test('REST workflow: create, list/filter, patch, delete and errors (in-memory model)', async t => {
+  const server = createApp({model:memoryModel()}).listen(0,'127.0.0.1');
+  await new Promise(resolve=>server.once('listening',resolve));
+  t.after(()=>new Promise(resolve=>server.close(resolve)));
+  const base = 'http://127.0.0.1:'+server.address().port+'/api/tasks';
+  const send = (path='', method='GET', body) => fetch(base+path,{method, ...(body!==undefined?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
+  let res = await send('','POST',{title:'',priority:'high'});
+  assert.equal(res.status,400);
+  res = await send('','POST',{title:'Review report',priority:'high',dueDate:'2026-12-21'});
+  assert.equal(res.status,201);
+  const task = await res.json();
+  assert.equal(task.title,'Review report');
+  assert.equal(task.status,'pending');
+  res = await send('?priority=high&q=review');
+  assert.equal((await res.json()).length,1);
+  res = await send('?status=completed');
+  assert.equal((await res.json()).length,0);
+  res = await send('/'+task._id,'PATCH',{status:'completed',title:'Report reviewed'});
+  assert.equal(res.status,200);
+  assert.equal((await res.json()).status,'completed');
+  res = await send('/bad','PATCH',{status:'pending'});
+  assert.equal(res.status,400);
+  res = await send('/'+task._id,'DELETE');
+  assert.equal(res.status,204);
+  res = await send('/'+task._id,'DELETE');
+  assert.equal(res.status,404);
+  res = await send();
+  assert.deepEqual(await res.json(),[]);
+});
